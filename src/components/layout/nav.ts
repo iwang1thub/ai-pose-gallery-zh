@@ -4,6 +4,7 @@ import {
   KeyRoundIcon,
   LayoutDashboardIcon,
   PersonStandingIcon,
+  ScanEyeIcon,
   ShirtIcon,
   SparklesIcon,
   UserRoundIcon,
@@ -37,6 +38,10 @@ export const navGroups: NavGroup[] = [
       { title: '服装穿搭库', to: '/costumes', icon: ShirtIcon, badge: '3,224' },
       { title: '人像颜值库', to: '/portraits', icon: UserRoundIcon, badge: '1,499' },
     ],
+  },
+  {
+    label: 'AI 工具',
+    items: [{ title: '深度图', to: '/depth', icon: ScanEyeIcon, badge: 'NEW' }],
   },
   {
     label: '配置与说明',
