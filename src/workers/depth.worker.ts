@@ -18,11 +18,15 @@ const workerScope = self as unknown as {
 
 env.allowLocalModels = false
 env.useBrowserCache = true
+// 只保留 error 及以上级别的 ONNX Runtime 日志，避免控制台被「节点分配」警告刷屏
+env.backends.onnx.logLevel = 'error'
+env.backends.onnx.logSeverityLevel = 3
 
 // transformers.js 的 pipeline() 返回类型是一个超大联合类型，直接调用会让 tsc 报 TS2590，这里收窄成本工具需要的形状
 interface DepthPipelineOptions {
   device: string
   dtype: string
+  session_options?: { logSeverityLevel?: number }
   progress_callback: (info: {
     status: string
     file?: string
@@ -68,6 +72,7 @@ async function build(device: DepthDevice, host: DepthHost): Promise<DepthEstimat
   return await createDepthPipeline('depth-estimation', MODEL_ID, {
     device,
     dtype: device === 'webgpu' ? 'q4f16' : 'q8',
+    session_options: { logSeverityLevel: 3 },
     progress_callback: (info) => {
       if (info.status === 'progress') {
         post({
