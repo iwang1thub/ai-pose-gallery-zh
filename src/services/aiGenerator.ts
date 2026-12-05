@@ -1,5 +1,5 @@
 import { generateWithPixAi, PIXAI_MODELS, type PixAiTaskHandle, type PreparedPixAiGeneration } from './pixai'
-import type { ApiConfig, ExtraReferenceImage, ImageProviderId, RecipeState } from '@/types/gallery'
+import type { ApiConfig, ExtraReferenceImage, ImageProviderId, OutputMode, RecipeState } from '@/types/gallery'
 import { getGptInputFidelity } from '@/lib/gptImageCapabilities'
 import { applyWorkflowOverrides, getWorkflowImages, validateReferenceCombinations, workflowIdentity, type ComfyObjectInfo } from '@/lib/comfyWorkflowParameters'
 import { poseImagePath, referenceImageUrl } from '@/lib/recipeImages'
@@ -162,10 +162,25 @@ export const STYLE_PRESETS: Record<string, { label: string; prompt: string }> = 
 // 用自然语言逐项描述（人物 / 服装 / 姿势），实测比堆砌要点更能让多图编辑模型还原服装、避免照搬人体模型线条
 const PHOTO_STYLES = new Set(['realistic', 'fashion', 'film'])
 
-export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic', workflowImages: ExtraReferenceImage[] = []): string {
+// 角色三视图：固定 3 列 × 2 行的六格设定图布局
+export const TURNAROUND_LAYOUT = [
+  '• 画面布局：3 列 × 2 行的网格，共 6 格；格与格之间留均匀留白，无边框、无文字、无水印。',
+  '• 上排（全身）：左格正面全身、中格左侧面全身（90°）、右格背面全身；三格均为自然站立（A-pose，双臂自然下垂并略离开身体），头顶到脚底完整入镜，三格人物高度、脚底位置与画面占比一致。',
+  '• 下排（头部特写）：左格正面头部特写、中格侧面头部特写（90°）、右格背面头部与发型特写；头部占格比例一致。',
+  '• 一致性：六格为同一人物，脸型、五官、肤色、发型、发长、发色、身高比例、体型、服装款式、颜色、面料与配饰完全一致；同一焦距、同一光位、同一中性灰无缝摄影棚背景。',
+].join('\n')
+
+/** 三视图模式下姿势槽不参与生成；统一从这里取有效配方，保证提示词与真正发送的图片一致。 */
+export function effectiveRecipe(recipe: RecipeState, outputMode: OutputMode = 'single'): RecipeState {
+  return outputMode === 'turnaround' ? { ...recipe, pose: null } : recipe
+}
+
+export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic', workflowImages: ExtraReferenceImage[] = [], outputMode: OutputMode = 'single'): string {
+  const turnaround = outputMode === 'turnaround'
+  const effective = turnaround ? effectiveRecipe(recipe, outputMode) : recipe
   const styleInfo = STYLE_PRESETS[stylePreset] ?? STYLE_PRESETS.realistic
   const isPhoto = PHOTO_STYLES.has(stylePreset)
-  const faceless = !recipe.portrait && !workflowImages.some((image) => image.role === 'character_sheet') && Boolean(recipe.costume && recipe.pose)
+  const faceless = !effective.portrait && !workflowImages.some((image) => image.role === 'character_sheet') && Boolean(effective.costume && effective.pose)
   const clauses: string[] = []
   let idx = 1
   let costumeIdx = 0
@@ -175,38 +190,39 @@ export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic'
     idx++
   })
 
-  if (recipe.portrait) {
+  if (effective.portrait) {
     const hairDesc =
-      recipe.portrait.发型名称 && recipe.portrait.发型名称 !== '标准基础款'
-        ? recipe.portrait.标题
-        : recipe.portrait.发长
+      effective.portrait.发型名称 && effective.portrait.发型名称 !== '标准基础款'
+        ? effective.portrait.标题
+        : effective.portrait.发长
     const skin = '人物的肤色必须与图一人物一致，所有裸露皮肤（包括服装镂空处露出的皮肤）必须与脸部肤色统一，统一后的肤色与质感按风格要求呈现。'
-    const outfit = recipe.costume ? '' : '保留图1人物原有可见服装与配饰，不复制姿势参考图的服装或白模外观。'
+    const outfit = effective.costume ? '' : '保留图1人物原有可见服装与配饰，不复制姿势参考图的服装或白模外观。'
+    const fullBody = turnaround ? '参考图若只有头部信息，全身比例、体型与身高按同一人物自然推断，并在六格中保持一致。' : ''
     clauses.push(
-      recipe.portrait.source === 'upload'
-        ? `• 人物：图${idx}中的人物，保持其脸型、五官、发型和发色一致。${skin}${outfit}`
-        : `• 人物：图${idx}中的人物，保持其脸型、五官、发型（${hairDesc}）和发色一致。${skin}${outfit}`
+      effective.portrait.source === 'upload'
+        ? `• 人物：图${idx}中的人物，保持其脸型、五官、发型和发色一致。${skin}${outfit}${fullBody}`
+        : `• 人物：图${idx}中的人物，保持其脸型、五官、发型（${hairDesc}）和发色一致。${skin}${outfit}${fullBody}`
     )
     idx++
   }
-  if (recipe.costume) {
+  if (effective.costume) {
     costumeIdx = idx
     clauses.push(
-      recipe.costume.source === 'upload'
+      effective.costume.source === 'upload'
         ? `• 服装：让人物穿上图${idx}中展示的整套服装和配饰，每件单品的颜色、款式、面料与配饰都以图${idx}为准。`
-        : `• 服装：让人物穿上图${idx}中展示的整套服装和配饰（参考名称：${recipe.costume.服装名称}），每件单品的颜色、款式、面料与配饰都以图${idx}为准，名称仅作辅助说明。`
+        : `• 服装：让人物穿上图${idx}中展示的整套服装和配饰（参考名称：${effective.costume.服装名称}），每件单品的颜色、款式、面料与配饰都以图${idx}为准，名称仅作辅助说明。`
     )
     idx++
   }
-  if (recipe.pose) {
+  if (effective.pose) {
     const wear = costumeIdx ? `，穿着图${costumeIdx}的服装` : ''
     const body = isPhoto
       ? `最终画面中的人物是真人，皮肤真实自然${wear}`
       : `人物的肤色与质感按风格要求呈现${wear}`
     clauses.push(
-      recipe.pose.source === 'upload'
+      effective.pose.source === 'upload'
         ? `• 姿势：按照图${idx}中的人物动作和镜头角度摆姿势；仅参考姿势与构图，不复制图${idx}人物的外观与服装，${body}。`
-        : `• 姿势：按照图${idx}中人体模型的动作和镜头角度摆姿势（${recipe.pose.姿势名称}，${recipe.pose.角度}）；图${idx}只是动作示意，${body}。`
+        : `• 姿势：按照图${idx}中人体模型的动作和镜头角度摆姿势（${effective.pose.姿势名称}，${effective.pose.角度}）；图${idx}只是动作示意，${body}。`
     )
     idx++
   }
@@ -217,7 +233,7 @@ export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic'
     clauses.push(`• 工作流参考：参考图${idx}（${reference.name || '补充参考'}）中的相关元素，具体用途以工作流要求为准。`)
     idx++
   }
-  for (const extra of recipe.extraImages || []) {
+  for (const extra of effective.extraImages || []) {
     clauses.push(
       `• 附加参考：融合图${idx}（${extra.name || '补充元素'}）中的元素、配饰、背景或光影细节。`
     )
@@ -228,10 +244,18 @@ export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic'
     return '请先选择人像/服装/姿势或上传附加参考图。'
   }
 
+  const referenceIntro = workflowImages.some((image) => image.role === 'character_sheet')
+    ? '提供的角色设定参考'
+    : `提供的 ${idx - 1} 张参考图`
   const lines = [
-    `请根据${workflowImages.some((image) => image.role === 'character_sheet') ? '提供的角色设定参考' : `提供的 ${idx - 1} 张参考图`}，生成一张完整的${faceless ? '人物穿搭展示图' : isPhoto ? '真实人物照片' : '人物图像'}：`,
+    turnaround
+      ? `请根据${referenceIntro}，生成一张「角色三视图设定集」：`
+      : `请根据${referenceIntro}，生成一张完整的${faceless ? '人物穿搭展示图' : isPhoto ? '真实人物照片' : '人物图像'}：`,
     ...clauses,
   ]
+  if (turnaround) {
+    lines.push(TURNAROUND_LAYOUT)
+  }
   if (styleInfo.prompt) {
     lines.push(`• 风格：${styleInfo.prompt} ${faceless ? '人物比例协调，手部自然，脸部无五官，光影统一。' : '人物比例协调，手部与五官自然，光影统一。'}`)
   }
@@ -1553,16 +1577,20 @@ export async function generateCharacterImage(params: {
   onSubmitted?: (task: ComfyTaskHandle | PixAiTaskHandle) => Promise<void>
   signal?: AbortSignal
 }): Promise<{ imageUrl: string; modelUsed: string; providerUsed: ImageProviderId }> {
-  const { recipe, prompt, config, onProgress } = params
+  const { prompt, config, onProgress } = params
   const provider = config.activeProvider
   const pCfg = config.providers[provider]
   const apiKey = pCfg.apiKey.trim()
+  const outputMode = config.outputMode ?? 'single'
+  const turnaround = outputMode === 'turnaround'
+  // 三视图模式忽略姿势槽，提示词与实际发送的参考图保持一致
+  const recipe = effectiveRecipe(params.recipe, outputMode)
 
   if (provider !== 'comfyui' && !apiKey) {
     throw new Error(`请先配置 ${PROVIDER_META[provider].name} 的 API Key`)
   }
 
-  if (provider === 'pixai') return generateWithPixAi(params)
+  if (provider === 'pixai') return generateWithPixAi({ ...params, recipe })
 
   const rawSources = [
     recipe.portrait && (recipe.portrait.原图 || recipe.portrait.缩略图),
@@ -1624,7 +1652,8 @@ export async function generateCharacterImage(params: {
         prompt,
         images: allImageRefs.map((ref) => ({ image_url: ref })),
       }
-      if (g.size !== 'auto') payload.size = g.size
+      if (turnaround) payload.size = '1024x1024'
+      else if (g.size !== 'auto') payload.size = g.size
       if (g.quality !== 'auto') payload.quality = g.quality
       if (inputFidelity) payload.input_fidelity = inputFidelity
       if (g.background !== 'auto') payload.background = g.background
@@ -1652,7 +1681,8 @@ export async function generateCharacterImage(params: {
       allImageRefs.forEach((du, i) => {
         fd.append('image[]', dataUrlToBlob(du), `ref_${i + 1}.png`)
       })
-      if (g.size !== 'auto') fd.append('size', g.size)
+      if (turnaround) fd.append('size', '1024x1024')
+      else if (g.size !== 'auto') fd.append('size', g.size)
       if (g.quality !== 'auto') fd.append('quality', g.quality)
       if (inputFidelity) fd.append('input_fidelity', inputFidelity)
       if (g.background !== 'auto') fd.append('background', g.background)
@@ -1676,7 +1706,8 @@ export async function generateCharacterImage(params: {
         { type: 'input_text', text: prompt },
       ]
       const toolCfg: Record<string, any> = { type: 'image_generation' }
-      if (g.size !== 'auto') toolCfg.size = g.size
+      if (turnaround) toolCfg.size = '1024x1024'
+      else if (g.size !== 'auto') toolCfg.size = g.size
       if (g.quality !== 'auto') toolCfg.quality = g.quality
       if (g.background !== 'auto') toolCfg.background = g.background
       if (inputFidelity) toolCfg.input_fidelity = inputFidelity
@@ -1740,7 +1771,7 @@ export async function generateCharacterImage(params: {
       ]
       const isGemini3 = model.includes('gemini-3')
       const imageConfig: Record<string, string> = {
-        aspectRatio: gm.aspectRatio,
+        aspectRatio: turnaround ? '1:1' : gm.aspectRatio,
       }
       if (isGemini3 && gm.imageSize) {
         imageConfig.imageSize = gm.imageSize
@@ -1768,7 +1799,7 @@ export async function generateCharacterImage(params: {
     } else {
       const v1 = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`
       const content = [
-        { type: 'text', text: `${prompt}\n(Output aspect ratio: ${gm.aspectRatio}, resolution: ${gm.imageSize})` },
+        { type: 'text', text: `${prompt}\n(Output aspect ratio: ${turnaround ? '1:1' : gm.aspectRatio}, resolution: ${gm.imageSize})` },
         ...allImageRefs.map((ref) => ({ type: 'image_url', image_url: { url: ref } })),
       ]
       res = await smartFetch(
@@ -1824,7 +1855,7 @@ export async function generateCharacterImage(params: {
             ],
           },
           parameters: {
-            size: qw.size,
+            size: turnaround ? '1328*1328' : qw.size,
             n: qw.n || 1,
             prompt_extend: qw.promptExtend,
             watermark: qw.watermark,
@@ -1862,8 +1893,8 @@ export async function generateCharacterImage(params: {
           model,
           prompt,
           image: allImageRefs, // Seedream 4.0 / 4.5 / 5.0 原生支持传入多张参考图 URL 数组或 Base64 数组
-          size: db.size,
-          sequential_image_generation: db.sequentialImageGeneration,
+          size: turnaround ? '2048x2048' : db.size,
+          sequential_image_generation: turnaround ? 'disabled' : db.sequentialImageGeneration,
           watermark: db.watermark,
           response_format: db.responseFormat,
         }),

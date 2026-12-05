@@ -6,7 +6,7 @@ import { costumesQuery, portraitsQuery, posesQuery } from '@/api/gallery'
 import { poseThumbPath, referenceImageUrl } from '@/lib/recipeImages'
 import { workflowIdentity } from '@/lib/comfyWorkflowParameters'
 import { Button } from '@/components/ui/button'
-import { buildRecipePrompt } from '@/services/aiGenerator'
+import { buildRecipePrompt, effectiveRecipe } from '@/services/aiGenerator'
 import { useStudio } from '@/store/studioStore'
 import { costumeName, portraitStyle, portraitTitle, poseName, t } from '@/i18n'
 
@@ -37,7 +37,7 @@ export function RecipeDock() {
   }
 
   const handleCopyPrompt = async () => {
-    const text = buildRecipePrompt(recipe, apiConfig.stylePreset, workflowImages)
+    const text = buildRecipePrompt(effectiveRecipe(recipe, apiConfig.outputMode), apiConfig.stylePreset, workflowImages, apiConfig.outputMode)
     await navigator.clipboard.writeText(text)
     toast.success(t('已复制提示词'))
   }

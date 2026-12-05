@@ -158,11 +158,15 @@ export interface PixAiParams {
   seed?: number
 }
 
+/** 出图模式：单张角色图 / 角色三视图（6 格设定图） */
+export type OutputMode = 'single' | 'turnaround'
+
 export interface ApiConfig {
   activeProvider: ImageProviderId
   imagePassMode: ImagePassMode
   useProxy: boolean
   stylePreset: string
+  outputMode: OutputMode
   sendStitchedSheet: boolean
   providers: Record<ImageProviderId, ProviderEndpointConfig>
   gptParams: GptParams

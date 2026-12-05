@@ -12,6 +12,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   imagePassMode: 'url',
   useProxy: false,
   stylePreset: 'realistic',
+  outputMode: 'single',
   sendStitchedSheet: false,
   providers: {
     pixai: { baseUrl: PROVIDER_META.pixai.defaultBaseUrl, apiKey: '', model: PIXAI_MODEL, customModel: '' },

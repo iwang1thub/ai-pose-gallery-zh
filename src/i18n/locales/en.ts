@@ -570,6 +570,14 @@ const dict: Record<string, string> = {
   "ギア · 现实服装": "ギア · Realistic outfits",
   "ギア（@giaaibusi）": "ギア (@giaaibusi)",
   "ギア · 动漫服装": "ギア · Anime outfits",
+  "出图模式": "Output mode",
+  "单张角色图": "Single character image",
+  "角色三视图（6 格设定图）": "Character turnaround (6-panel sheet)",
+  "三视图固定 1:1 方形输出，姿势槽不参与。": "Turnaround always outputs a 1:1 square; the pose slot is ignored.",
+  "单张角色图：按所选参考图合成一张角色图。": "Single character image: combine the selected references into one character image.",
+  "三视图模式会忽略姿势参考，固定使用正面/侧面/背面站姿。": "Turnaround mode ignores the pose reference and uses fixed front/side/back standing views.",
+  "PixAI 暂不支持三视图模式，已切回单张角色图。": "PixAI does not support turnaround mode yet; switched back to single character image.",
+  "三视图": "Turnaround",
 }
 
 export default dict

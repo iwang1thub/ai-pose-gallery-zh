@@ -46,6 +46,7 @@ import { Textarea } from '@/components/ui/textarea'
 import {
   autoDetectComfyMappings,
   buildRecipePrompt,
+  effectiveRecipe,
   type ComfyCheckResult,
   type ComfyPresetId,
   checkComfyWorkflow,
@@ -71,6 +72,7 @@ import type {
   GptParams,
   ImagePassMode,
   ImageProviderId,
+  OutputMode,
   QwenParams,
   PixAiParams,
 } from '@/types/gallery'
@@ -132,6 +134,7 @@ function StudioPage() {
   const referenceErrorsRef = useRef<HTMLDivElement | null>(null)
 
   const activeProvider = apiConfig.activeProvider
+  const isTurnaround = apiConfig.outputMode === 'turnaround'
   const providerMeta = PROVIDER_META[activeProvider]
   const providerCfg = apiConfig.providers[activeProvider]
   const gptCfg = apiConfig.providers.gpt
@@ -139,7 +142,13 @@ function StudioPage() {
   const supportsInputFidelity = Boolean(getGptInputFidelity(gptModel, 'high') || getGptInputFidelity(gptModel, 'low'))
 
   const activeWorkflowImages = activeProvider === 'comfyui' && recipe.workflowImagesIdentity === workflowIdentity(apiConfig.comfyuiParams.workflowJson) ? Object.values(recipe.workflowImages || {}) : []
-  const defaultPrompt = buildRecipePrompt(activeProvider === 'pixai' ? { ...recipe, extraImages: [] } : recipe, apiConfig.stylePreset, activeWorkflowImages)
+  const effectiveSelection = effectiveRecipe(recipe, apiConfig.outputMode)
+  const defaultPrompt = buildRecipePrompt(
+    activeProvider === 'pixai' ? { ...effectiveSelection, extraImages: [] } : effectiveSelection,
+    apiConfig.stylePreset,
+    activeWorkflowImages,
+    apiConfig.outputMode
+  )
   const prompt = customPrompt ?? defaultPrompt
   const [recoveryTaskId, setRecoveryTaskId] = useState('')
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -363,12 +372,12 @@ function StudioPage() {
     }
   }
 
-  const randomControls = (slot: ReferenceSlot, label: string) => <div className="flex basis-full flex-wrap items-center gap-2 border-t pt-2">
-    <Select value={randomScopes[slot]} onValueChange={(value) => setRandomScopes((current) => ({ ...current, [slot]: value as RandomScope }))}>
+  const randomControls = (slot: ReferenceSlot, label: string, disabled = false) => <div className="flex basis-full flex-wrap items-center gap-2 border-t pt-2">
+    <Select value={randomScopes[slot]} disabled={disabled} onValueChange={(value) => setRandomScopes((current) => ({ ...current, [slot]: value as RandomScope }))}>
       <SelectTrigger aria-label={t('{label}换样范围', { label: t(label) })} className="min-h-11 w-24"><SelectValue /></SelectTrigger>
       <SelectContent><SelectItem value="similar">{t('同类')}</SelectItem><SelectItem value="all">{t('全部')}</SelectItem></SelectContent>
     </Select>
-    <Button type="button" variant="outline" className="min-h-11" disabled={uploadingSlot !== null || randomizingSlot !== null} onClick={() => void handleRandomSlot(slot)} aria-label={t('{label}换一个', { label: t(label) })}>
+    <Button type="button" variant="outline" className="min-h-11" disabled={disabled || uploadingSlot !== null || randomizingSlot !== null} onClick={() => void handleRandomSlot(slot)} aria-label={t('{label}换一个', { label: t(label) })}>
       {randomizingSlot === slot ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <DicesIcon className="size-4" />}{t('换一个')}
     </Button>
   </div>
@@ -400,7 +409,7 @@ function StudioPage() {
 
   const handleOpenStitchModal = async () => {
     try {
-      const url = await stitchRecipeCanvas(recipe)
+      const url = await stitchRecipeCanvas(effectiveRecipe(recipe, apiConfig.outputMode))
       setStitchModalUrl(url)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t('拼图失败'))
@@ -607,7 +616,10 @@ function StudioPage() {
               </div>
 
               {/* 姿势槽 */}
-              <div className={`relative flex min-w-0 flex-wrap items-start gap-2.5 rounded-xl bg-background p-2.5 ${showReferenceErrors && missingReferences.includes('姿势') ? 'ring-1 ring-destructive' : ''}`}>
+              <div className={`relative flex min-w-0 flex-wrap items-start gap-2.5 rounded-xl bg-background p-2.5 ${isTurnaround ? 'opacity-60' : ''} ${showReferenceErrors && missingReferences.includes('姿势') ? 'ring-1 ring-destructive' : ''}`}>
+                {isTurnaround && (
+                  <p className="basis-full text-[11px] leading-snug text-muted-foreground">{t('三视图模式会忽略姿势参考，固定使用正面/侧面/背面站姿。')}</p>
+                )}
                 {recipe.pose ? (
                   <>
                     <button type="button" aria-label={t('放大姿势参考图')} className="shrink-0 cursor-zoom-in overflow-hidden rounded-lg transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring" onClick={() => {
@@ -680,20 +692,22 @@ function StudioPage() {
                   <>
                     <Link
                       to="/poses"
-                      className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                      aria-disabled={isTurnaround}
+                      onClick={(e) => { if (isTurnaround) e.preventDefault() }}
+                      className={`flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring ${isTurnaround ? 'pointer-events-none' : 'hover:text-foreground'}`}
                     >
                       <div className="flex h-10 w-8 shrink-0 items-center justify-center rounded-lg bg-muted">
                         <PersonStandingIcon className="size-4" />
                       </div>
                       <span className="truncate text-xs">{t('+ 选姿势')}</span>
                     </Link>
-                    <Button type="button" variant="ghost" size="sm" aria-label={t('上传姿势参考图')} aria-describedby={showReferenceErrors && missingReferences.includes('姿势') ? 'reference-errors' : undefined} aria-busy={uploadingSlot === 'pose'} disabled={uploadingSlot !== null || randomizingSlot !== null} className="h-12 shrink-0 border-l px-2 text-xs" onClick={() => { uploadSlotRef.current = 'pose'; slotInputRef.current?.click() }}>
+                    <Button type="button" variant="ghost" size="sm" aria-label={t('上传姿势参考图')} aria-describedby={showReferenceErrors && missingReferences.includes('姿势') ? 'reference-errors' : undefined} aria-busy={uploadingSlot === 'pose'} disabled={isTurnaround || uploadingSlot !== null || randomizingSlot !== null} className="h-12 shrink-0 border-l px-2 text-xs" onClick={() => { uploadSlotRef.current = 'pose'; slotInputRef.current?.click() }}>
                       {uploadingSlot === 'pose' ? <LoaderCircleIcon className="size-3.5 animate-spin motion-reduce:animate-none" /> : <ImagePlusIcon className="size-3.5" />}
                       {uploadingSlot === 'pose' ? t('处理中') : t('上传')}
                     </Button>
                   </>
                 )}
-                {randomControls('pose', '姿势')}
+                {randomControls('pose', '姿势', isTurnaround)}
               </div>
             </div>
 
@@ -798,10 +812,44 @@ function StudioPage() {
               </Button>
             }
           >
+            <Field
+              label={t('出图模式')}
+              hint={
+                apiConfig.outputMode === 'turnaround'
+                  ? t('三视图固定 1:1 方形输出，姿势槽不参与。')
+                  : t('单张角色图：按所选参考图合成一张角色图。')
+              }
+            >
+              <Select
+                value={apiConfig.outputMode}
+                onValueChange={(v) => {
+                  updateApiConfig({ outputMode: v as OutputMode })
+                  setCustomPrompt(null)
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="single">{t('单张角色图')}</SelectItem>
+                  <SelectItem value="turnaround" disabled={activeProvider === 'pixai'}>{t('角色三视图（6 格设定图）')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+
             <Field label={t('接口协议')}>
               <Select
                 value={activeProvider}
-                onValueChange={(v) => updateApiConfig({ activeProvider: v as ImageProviderId })}
+                onValueChange={(v) => {
+                  const pid = v as ImageProviderId
+                  if (pid === 'pixai' && apiConfig.outputMode === 'turnaround') {
+                    updateApiConfig({ activeProvider: pid, outputMode: 'single' })
+                    setCustomPrompt(null)
+                    toast.error(t('PixAI 暂不支持三视图模式，已切回单张角色图。'))
+                    return
+                  }
+                  updateApiConfig({ activeProvider: pid })
+                }}
               >
                 <SelectTrigger className="w-full">
                   <SelectValue />
@@ -1502,14 +1550,17 @@ function StudioPage() {
             title={t('生成结果')}
             className="@lg/section:grid-cols-1"
             actions={
-              previewUrl && !isGenerating ? (
-                <Button variant="outline" size="sm" asChild>
-                  <a href={previewUrl} download="image.png">
-                    <DownloadIcon className="size-3.5" />
-                    {t('下载图片')}
-                  </a>
-                </Button>
-              ) : null
+              <div className="flex items-center gap-2">
+                {isTurnaround && <Badge variant="secondary">{t('三视图')}</Badge>}
+                {previewUrl && !isGenerating ? (
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={previewUrl} download="image.png">
+                      <DownloadIcon className="size-3.5" />
+                      {t('下载图片')}
+                    </a>
+                  </Button>
+                ) : null}
+              </div>
             }
           >
             {previewResult && !isGenerating && <Button className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult)}>{t('对比参考')}</Button>}
